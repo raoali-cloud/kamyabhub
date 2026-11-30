@@ -2,7 +2,7 @@
 // Request:  GET /.netlify/functions/yt?q=<subject chapter class lecture>
 // Response: { "id": "<videoId>" } when a video is found,
 //           { "error": "..." } otherwise (index.html then shows the paste-a-link box).
-// Requires the YOUTUBE_API_KEY environment variable (YouTube Data API v3).
+// No API key needed: reads the public YouTube search results page.
 
 const MAX_QUERY_CHARS = 200;
 
@@ -13,33 +13,26 @@ export default async (req) => {
   const q = (new URL(req.url).searchParams.get("q") || "").trim().slice(0, MAX_QUERY_CHARS);
   if (!q) return json({ error: "q parameter missing" }, 400);
 
-  const key = process.env.YOUTUBE_API_KEY;
-  if (!key) return json({ error: "YOUTUBE_API_KEY is not configured" }, 503);
-
-  const url = new URL("https://www.googleapis.com/youtube/v3/search");
-  url.search = new URLSearchParams({
-    part: "id",
-    type: "video",
-    maxResults: "1",
-    videoEmbeddable: "true",
-    safeSearch: "strict",
-    regionCode: "PK",
-    q,
-    key,
-  }).toString();
+  const url = "https://www.youtube.com/results?hl=en&gl=PK&search_query=" + encodeURIComponent(q);
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
     if (!res.ok) {
-      console.error("yt: YouTube API error", res.status);
+      console.error("yt: YouTube page error", res.status);
       return json({ error: "Video search failed" }, 502);
     }
-    const data = await res.json();
-    const id = data.items?.[0]?.id?.videoId;
+    const html = await res.text();
+    const m = html.match(/"videoId":"([A-Za-z0-9_-]{11})"/) || html.match(/\/watch\?v=([A-Za-z0-9_-]{11})/);
+    const id = m?.[1];
     if (!id) return json({ error: "No video found" }, 404, "public, max-age=3600");
 
-    // Each search costs 100 units of the 10,000/day YouTube quota, so cache
-    // results: same chapter query is answered from Netlify's CDN for a week.
+    // Cache results on Netlify's CDN so repeat chapter views don't refetch.
     return Response.json(
       { id },
       {
