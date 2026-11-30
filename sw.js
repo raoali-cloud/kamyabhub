@@ -1,0 +1,1 @@
+// KamyabiHub service worker (placeholder)
